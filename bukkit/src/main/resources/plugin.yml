@@ -4,7 +4,7 @@ main: codes.castled.crowbar.bukkit.CrowBarPlugin
 api-version: "1.21"
 folia-supported: true
 description: Sends CrowBar clients player positions and GriefPrevention claim waypoints.
-author: castledking
+author: Towkio
 website: https://castled.codes
 softdepend: [GriefPrevention, GPExpansion, Allium]
 commands:

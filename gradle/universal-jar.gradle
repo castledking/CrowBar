@@ -1,7 +1,15 @@
-// Bundles the CrowBar server plugin into this loader's jar, making it a universal jar: a Fabric or
-// NeoForge client mod and, through plugin.yml, a Bukkit, Paper or Folia plugin. Each platform reads
-// only its own metadata (fabric.mod.json, META-INF/neoforge.mods.toml, plugin.yml) and never loads
-// the other side's classes. Applied by every loader subproject.
+// Each loader jar supplies an adapter to :universal and can also run on its own.
+// Minecraft 26.x needs Java 25 dependencies, but Java 21 loaders scan all of CrowBar.jar.
+// Let javac enforce Java 21 bytecode without restricting which game libraries Gradle resolves.
+if (java.targetCompatibility == JavaVersion.VERSION_25) {
+    [configurations.compileClasspath, configurations.runtimeClasspath].each {
+        it.attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 25)
+    }
+    tasks.named("compileJava", JavaCompile) {
+        options.release = 21
+    }
+}
+
 evaluationDependsOn(":bukkit")
 def bukkitProject = project(":bukkit")
 

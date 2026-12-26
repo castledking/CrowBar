@@ -35,7 +35,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: crowbar-artifacts
-          path: |
-            version*/*/build/libs/CrowBar-*.jar
-            bukkit/build/libs/CrowBar-plugin-*.jar
-            !version*/*/build/libs/*-sources.jar
+          path: universal/build/libs/CrowBar.jar
+          if-no-files-found: error

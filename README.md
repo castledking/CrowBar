@@ -7,7 +7,7 @@
   <a href="https://castled.codes"><img alt="CASTLED CODEX" src="https://castled.codes/assets/logo-banner.png" width="140" height="35"></a>
 </p>
 
-CrowBar is a client mod for Minecraft 1.21-1.21.11, 26.1.x, 26.2, and 26.3 that extends the locator bar with readable player name tags, skin markers, distance text, team-colored dots, and a self-view capture mode. On 1.21-1.21.5, which have no locator bar, it draws the same markers over the experience bar. Available for both Fabric and NeoForge.
+CrowBar is a client mod for Minecraft 1.21–1.21.11 and 26.1–26.4.1 that extends the locator bar with readable player name tags, skin markers, distance text, team-colored dots, and a self-view capture mode. On 1.21-1.21.5, which have no locator bar, it draws the same markers over the experience bar. One **CrowBar.jar** works on Fabric and NeoForge clients and as a Bukkit server plugin.
 
 ## Features
 
@@ -22,7 +22,7 @@ CrowBar is a client mod for Minecraft 1.21-1.21.11, 26.1.x, 26.2, and 26.3 that 
 - Every feature key can toggle or work only while held.
 - Optional appearance settings: label backgrounds, a HUD that lifts out of the labels' way, overlap hiding, team-colored skin frames, dot colors, and distance fading.
 - Works as a client-side mod: neither the server nor other players need to install CrowBar.
-- Every jar is also an optional Paper, Spigot and Folia plugin that sends CrowBar players' positions and GriefPrevention claim markers. See [Server Plugin](#server-plugin).
+- The same JAR doubles as an optional Paper, Spigot and Folia plugin that sends CrowBar players' positions and GriefPrevention claim markers. See [Server Plugin](#server-plugin).
 
 ## Minecraft 1.21-1.21.5
 
@@ -38,7 +38,7 @@ Players hide from the bar the same way they do from vanilla's locator bar on 1.2
 
 ## Server Plugin
 
-Every CrowBar jar is also a server plugin. Drop the jar for your server's Minecraft version into a Paper, Spigot, Purpur or Folia server's `plugins` folder; the same file that is a Fabric or NeoForge mod on a client is a Bukkit plugin on a server. `CrowBar-plugin-<version>.jar` on the GitHub release is the plugin on its own.
+Put `CrowBar.jar` in the `plugins/` folder on Spigot, Paper, Purpur or Folia. Restart the server to generate `plugins/CrowBar/config.yml`.
 
 The plugin is optional, and players without CrowBar are unaffected by it. It has two parts.
 
@@ -73,7 +73,7 @@ If Allium or GPExpansion is installed, the matching part steps aside so nothing 
 | `crowbar.fake` | op | Add or clear private fake player markers. Also needs `crowbar.locator`. |
 | `crowbar.reload` | op | `/crowbar reload` |
 
-The plugin runs on any server from Minecraft 1.21 to 26.3 regardless of which CrowBar jar carries it. Vanilla claim markers need Paper on 1.21.6 or newer; elsewhere only CrowBar players see claims.
+The plugin supports Minecraft 1.21 through 26.4.1. Vanilla claim markers need Paper on 1.21.6 or newer; elsewhere only CrowBar players see claims.
 
 ## Allium Servers
 
@@ -97,30 +97,20 @@ The claim waypoint key and GPExpansion's `/claim bar` change the same setting. E
 
 ## Requirements
 
-Use the jar that matches your Minecraft line and loader:
+Use Java 21 on Minecraft 1.21.x and Java 25 on 26.x. **Fabric clients require Fabric API.** NeoForge clients and Bukkit servers need only the universal JAR and their matching loader or server software.
 
-### Fabric
+| Minecraft | Fabric Loader minimum | Fabric API minimum | NeoForge |
+| --- | --- | --- | --- |
+| 1.21–1.21.1 | 0.18.4 | 0.100.1 | 21.0–21.1 |
+| 1.21.2–1.21.5 | 0.18.4 | 0.102.2 | 21.3–21.5 (use Fabric on 1.21.2) |
+| 1.21.6–1.21.8 | 0.18.4 | 0.125.0 | 21.6–21.8 |
+| 1.21.9–1.21.11 | 0.18.4 | 0.134.0 | 21.9–21.11 |
+| 26.1–26.1.2 | 0.19.2 | 0.145.1 | 26.1 |
+| 26.2 | 0.19.3 | 0.152.2 | 26.2 |
+| 26.3 | 0.19.5 | 0.160.7 | 26.3 |
+| 26.4–26.4.1 | 0.20.1 | 0.169.3 | 26.4 |
 
-- `CrowBar-1.21-1.21.1`: Minecraft 1.21-1.21.1, Java 21, Fabric Loader 0.18.4 or newer, Fabric API 0.100.1 or newer.
-- `CrowBar-1.21.2-1.21.5`: Minecraft 1.21.2-1.21.5, Java 21, Fabric Loader 0.18.4 or newer, Fabric API 0.102.2 or newer.
-- `CrowBar-1.21.6-1.21.8`: Minecraft 1.21.6-1.21.8, Java 21, Fabric Loader 0.18.4 or newer, Fabric API 0.125.0 or newer.
-- `CrowBar-1.21.x`: Minecraft 1.21.9-1.21.11, Java 21, Fabric Loader 0.18.4 or newer, Fabric API 0.134.0 or newer.
-- `CrowBar-26.1.x`: Minecraft 26.1.x, Java 25, Fabric Loader 0.19.2 or newer, Fabric API 0.145.1 or newer.
-- `CrowBar-26.x`: Minecraft 26.2, Java 25, Fabric Loader 0.19.3 or newer, Fabric API 0.152.2 or newer.
-- `CrowBar-26.3.x`: Minecraft 26.3, Java 25, Fabric Loader 0.19.5 or newer, Fabric API 0.160.7 or newer.
-
-### NeoForge
-
-- `CrowBar-1.21-1.21.1-neoforge`: Minecraft 1.21-1.21.1, Java 21, NeoForge 21.0 or newer.
-- `CrowBar-1.21.3-1.21.5-neoforge`: Minecraft 1.21.3-1.21.5, Java 21, NeoForge 21.3 or newer. NeoForge never had a stable 1.21.2 release.
-- `CrowBar-1.21.6-1.21.8-neoforge`: Minecraft 1.21.6-1.21.8, Java 21, NeoForge 21.6 or newer.
-- `CrowBar-1.21.9-1.21.10-neoforge`: Minecraft 1.21.9-1.21.10, Java 21, NeoForge 21.9 or newer.
-- `CrowBar-1.21.x-neoforge`: Minecraft 1.21.11, Java 21, NeoForge 21.11 or newer.
-- `CrowBar-26.1.x-neoforge`: Minecraft 26.1.x, Java 25, NeoForge 26.1 or newer.
-- `CrowBar-26.2.x-neoforge`: Minecraft 26.2, Java 25, NeoForge 26.2 or newer.
-- `CrowBar-26.3.x-neoforge`: Minecraft 26.3, Java 25, NeoForge 26.3 (beta) or newer.
-
-Mod Menu is optional on Fabric. The settings screen is always available on the `\` key, and on NeoForge through the mod list's Config button.
+Mod Menu is optional on Fabric. Open settings with `\` on either loader or use the Config button in NeoForge's mod list.
 
 ## Controls
 
@@ -165,45 +155,28 @@ On servers without Allium, Minecraft 1.21.6 and later draw the locator bar dots 
 
 ## Installation
 
-### Fabric
-
-1. Install Fabric Loader for your Minecraft version.
-2. Install Fabric API.
-3. Put the matching CrowBar jar into your `mods` folder.
-4. Launch the game.
-
-### NeoForge
-
-1. Install NeoForge for your Minecraft version.
-2. Put the matching CrowBar NeoForge jar into your `mods` folder.
-3. Launch the game.
+1. Download [CrowBar.jar](https://github.com/castledking/CrowBar/releases/latest/download/CrowBar.jar) and remove older CrowBar JARs. Keep your configuration.
+2. On a **Fabric or NeoForge client**, put the file in `mods/`. Fabric users also install [Fabric API](https://modrinth.com/mod/fabric-api) for their Minecraft version.
+3. For the **optional server plugin**, place the same file in `plugins/` on Spigot, Paper, Purpur or Folia.
+4. Restart the client or server.
 
 ## Building
 
-```bash
-./gradlew build
-# or per version/loader:
-./gradlew :version21_0:fabric:build :version21_2:neoforge:build :version21_6:fabric:build
-```
+Run `./gradlew build` with JDK 25. The release file is **`universal/build/libs/CrowBar.jar`**. The build checks the three platform manifests, adapter selection, bytecode and shared assets.
 
-Each supported Minecraft line has `fabric` and `neoforge` subprojects:
-
-| Directory     | Minecraft            | Loaders           |
-| ------------- | -------------------- | ----------------- |
+| Directory | Minecraft | Loaders |
+| --- | --- | --- |
 | `version21_0` | 1.21 – 1.21.1       | Fabric, NeoForge  |
 | `version21_2` | 1.21.2 – 1.21.5 (NeoForge 1.21.3 – 1.21.5) | Fabric, NeoForge  |
 | `version21_6` | 1.21.6 – 1.21.8     | Fabric, NeoForge  |
-| `version21_9` | 1.21.9 – 1.21.11    | Fabric, NeoForge  |
+| `version21_9` | 1.21.9 – 1.21.11 (NeoForge through 1.21.10) | Fabric, NeoForge  |
 | `version21`   | 1.21.11              | NeoForge          |
 | `version26_1` | 26.1.x               | Fabric, NeoForge  |
 | `version26_2` | 26.2.x               | Fabric, NeoForge  |
 | `version26_3` | 26.3.x               | Fabric, NeoForge  |
+| `version26_4` | 26.4–26.4.1 | Fabric, NeoForge |
 
-`bukkit/` holds the server plugin. Every loader jar bundles it (see `gradle/universal-jar.gradle`), and `bukkit/build/libs/CrowBar-plugin-<version>.jar` is the plugin on its own.
-
-The built jars are written to `versionXX/<loader>/build/libs/`. Loader-agnostic logic shared by all jars lives in `common/` and is bundled into each jar: the settings model and its file, hold/toggle key handling, the HUD lift animation, label overlap rules, dot colors and fading. Every jar ships its own copy of `assets/crowbar/lang/en_us.json`; the common tests fail if the copies drift apart or miss a key the settings screen uses.
-
-NeoForge notes: the NeoForge jars use ModDevGradle and compile against official mappings; the 26.x NeoForge subprojects target Java 25 (their Minecraft line requires it), everything else targets Java 21. NeoForge builds are split per Minecraft line because Mojang's class renames (e.g. `ResourceLocation` → `Identifier` in 1.21.11) change the API surface. 26.3 also replaced GLFW with SDL3, so its keybinds and modifier checks go through `InputConstants` instead of LWJGL's GLFW bindings.
+The loader projects build individual adapters. `universal/` packages them alongside `common/`, the `bukkit/` plugin and `bootstrap/`. The bootstrap selects the matching adapter and its mixins at startup. All classes target Java 21 so older loaders can scan the file. Minecraft 26.x still requires Java 25.
 
 ## Links
 

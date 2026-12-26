@@ -1,0 +1,560 @@
+buildscript {
+    repositories {
+        mavenCentral()
+    }
+    dependencies {
+        classpath "org.ow2.asm:asm:9.8"
+        classpath "org.ow2.asm:asm-commons:9.8"
+    }
+}
+
+plugins {
+    id "java"
+}
+
+group = rootProject.maven_group
+version = rootProject.mod_version
+
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import org.objectweb.asm.AnnotationVisitor
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Opcodes
+import org.objectweb.asm.commons.ClassRemapper
+import org.objectweb.asm.commons.Remapper
+
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
+// Assembles the one universal CrowBar.jar: the Bukkit plugin (Paper, Spigot, Purpur, Folia), plus
+// every Fabric and NeoForge client adapter for every supported Minecraft release, relocated into
+// its own package (codes.castled.crowbar.<tag>) so adapters never collide. The bootstrap
+// entrypoints select the adapter for the running game; each adapter's mixin config is gated to
+// that same selection. The per-version/per-loader jars remain the build inputs - this project
+// only repackages them - so their own builds stay the compile verification for every adapter.
+
+// Read supported game ranges from each adapter so the index and loader metadata stay in sync.
+def versions = ["21_0", "21_2", "21_6", "21_9", "26_1", "26_2", "26_3", "26_4"]
+def fabricAdapters = versions.collect { line ->
+    def path = ":version${line}:fabric"
+    evaluationDependsOn(path)
+    [tag: "fabric${line}", project: path, predicate: project(path).minecraft_dependency]
+}
+def neoforgeAdapters = (versions.take(4) + ["21_11"] + versions.drop(4)).collect { line ->
+    def path = line == "21_11" ? ":version21:neoforge" : ":version${line}:neoforge"
+    evaluationDependsOn(path)
+    [tag: "neoforge${line}", project: path, maven: project(path).minecraft_dependency]
+}
+
+def fabricEntrypoint = { adapter -> "codes.castled.crowbar.${adapter.tag}.CrowBarClient" }
+def neoforgeEntrypoint = { adapter -> "codes.castled.crowbar.${adapter.tag}.CrowBarNeoForge" }
+def mixinPackageOf = { adapter -> "codes.castled.crowbar.${adapter.tag}.mixin" }
+def mixinConfigOf = { adapter -> "crowbar-${adapter.tag}.mixins.json".toString() }
+
+evaluationDependsOn(":common")
+evaluationDependsOn(":bukkit")
+evaluationDependsOn(":bootstrap")
+
+def commonJar = project(":common").tasks.named("jar").flatMap { it.archiveFile }
+def bukkitJar = project(":bukkit").tasks.named("jar").flatMap { it.archiveFile }
+def bootstrapJar = project(":bootstrap").tasks.named("jar").flatMap { it.archiveFile }
+// Loom registers remapJar only where intermediary remapping applies; on unobfuscated 26.x
+// projects the plain jar task already produces the shipped jar, so resolve lazily either way.
+def variantJarOf = { adapter ->
+    def target = project(adapter.project)
+    target.provider {
+        def remap = target.tasks.findByName("remapJar")
+        def task = remap ?: target.tasks.named("jar").get()
+        task.archiveFile.get()
+    }
+}
+
+// ---- Generated universal metadata -------------------------------------------------------------
+
+def fabricMetaDir = layout.buildDirectory.dir("generated/universal-fabric")
+def neoforgeMetaDir = layout.buildDirectory.dir("generated/universal-neoforge")
+
+def generateUniversalFabricMetadata = tasks.register("generateUniversalFabricMetadata") {
+    group = "build"
+    description = "Writes the universal jar's fabric.mod.json and Fabric adapter index."
+    def output = fabricMetaDir
+    inputs.property("version", project.version)
+    inputs.property("adapters", fabricAdapters.collect { "${it.tag}|${it.predicate}|${fabricEntrypoint(it)}|${mixinPackageOf(it)}" })
+    outputs.dir(output)
+
+    doLast {
+        def newestFirst = fabricAdapters.reverse()
+        def metadata = [
+                schemaVersion: 1,
+                id           : "crowbar",
+                version      : project.version.toString(),
+                name         : "CrowBar",
+                description  : "Client locator bar name tags, skin markers, and self-view rendering.",
+                authors      : ["Towkio"],
+                license      : "GNU Lesser General Public License v3.0",
+                contact      : [
+                        homepage: "https://castled.codes",
+                        issues  : "https://github.com/castledking/CrowBar/issues",
+                        sources : "https://github.com/castledking/CrowBar",
+                ],
+                icon         : "assets/crowbar/icon.png",
+                environment  : "client",
+                entrypoints  : [
+                        client  : ["codes.castled.crowbar.bootstrap.UniversalFabricBootstrap"],
+                        modmenu : ["codes.castled.crowbar.bootstrap.UniversalModMenuIntegration"],
+                ],
+                mixins       : newestFirst.collect { [config: mixinConfigOf(it), environment: "client"] },
+                depends      : [
+                        fabricloader: ">=0.18.4",
+                        "fabric-api": ">=0.100.1",
+                        // A list means any one range must match.
+                        minecraft   : newestFirst.collect { it.predicate },
+                        java        : ">=21",
+                ],
+                suggests     : [modmenu: "*"],
+        ]
+
+        def directory = output.get().asFile
+        directory.mkdirs()
+        Files.writeString(new File(directory, "fabric.mod.json").toPath(), JsonOutput.prettyPrint(JsonOutput.toJson(metadata)) + "\n")
+
+        def index = new File(directory, "META-INF/crowbar/fabric-adapters.properties")
+        index.parentFile.mkdirs()
+        def fabricIndexLines = ["# Generated by the build: Fabric adapters in this universal jar, newest first.",
+                                "adapters=" + newestFirst.collect { it.tag }.join(",")]
+        for (adapter in newestFirst) {
+            fabricIndexLines.add("adapter.${adapter.tag}.minecraft=${adapter.predicate}")
+            fabricIndexLines.add("adapter.${adapter.tag}.entrypoint=${fabricEntrypoint(adapter)}")
+            fabricIndexLines.add("adapter.${adapter.tag}.mixins=${mixinPackageOf(adapter)}")
+        }
+        Files.writeString(index.toPath(), fabricIndexLines.join("\n") + "\n")
+    }
+}
+
+def generateUniversalNeoForgeMetadata = tasks.register("generateUniversalNeoForgeMetadata") {
+    group = "build"
+    description = "Writes the universal jar's neoforge.mods.toml and NeoForge adapter index."
+    def output = neoforgeMetaDir
+    inputs.property("version", project.version)
+    inputs.property("adapters", neoforgeAdapters.collect { "${it.tag}|${it.maven}|${neoforgeEntrypoint(it)}|${mixinPackageOf(it)}" })
+    outputs.dir(output)
+
+    doLast {
+        def newestFirst = neoforgeAdapters.reverse()
+        def mixinsBlock = newestFirst.collect { "[[mixins]]\nconfig=\"${mixinConfigOf(it)}\"" }.join("\n\n")
+        // Maven version ranges must be listed in ascending order; the overlap check compares
+        // consecutive restrictions and rejects a descending list as overlapping.
+        def minecraftRange = neoforgeAdapters.collect { it.maven }.join(",")
+        // The 26.x NeoForge constraints overlap. Express their union once.
+        def neoforgeRange = "[21.0.0,21.2.0),[21.3.0,22.0.0),[26.1.0-beta,27.0.0)"
+
+        def toml = """modLoader="javafml"
+loaderVersion="[4,)"
+license="GNU Lesser General Public License v3.0"
+issueTrackerURL="https://github.com/castledking/CrowBar/issues"
+
+[[mods]]
+modId="crowbar"
+version="${project.version}"
+displayName="CrowBar"
+authors="Towkio"
+description='''Client locator bar name tags, skin markers, and self-view rendering.'''
+iconFile="assets/crowbar/icon.png"
+displayTest="IGNORE_SERVER_VERSION"
+
+${mixinsBlock}
+
+[[dependencies.crowbar]]
+    modId="neoforge"
+    type="required"
+    versionRange="${neoforgeRange}"
+    ordering="NONE"
+    side="CLIENT"
+
+[[dependencies.crowbar]]
+    modId="minecraft"
+    type="required"
+    versionRange="${minecraftRange}"
+    ordering="NONE"
+    side="CLIENT"
+"""
+
+        def directory = output.get().asFile
+        def modsToml = new File(directory, "META-INF/neoforge.mods.toml")
+        modsToml.parentFile.mkdirs()
+        Files.writeString(modsToml.toPath(), toml)
+
+        def index = new File(directory, "META-INF/crowbar/neoforge-adapters.properties")
+        index.parentFile.mkdirs()
+        def neoforgeIndexLines = ["# Generated by the build: NeoForge adapters in this universal jar, newest first.",
+                                  "adapters=" + newestFirst.collect { it.tag }.join(",")]
+        for (adapter in newestFirst) {
+            neoforgeIndexLines.add("adapter.${adapter.tag}.minecraft=${adapter.maven}")
+            neoforgeIndexLines.add("adapter.${adapter.tag}.entrypoint=${neoforgeEntrypoint(adapter)}")
+            neoforgeIndexLines.add("adapter.${adapter.tag}.mixins=${mixinPackageOf(adapter)}")
+        }
+        Files.writeString(index.toPath(), neoforgeIndexLines.join("\n") + "\n")
+    }
+}
+
+// ---- Per-adapter relocation -------------------------------------------------------------------
+
+def relocateTasks = []
+def allAdapters = fabricAdapters.collect { it + [loader: "fabric"] } + neoforgeAdapters.collect { it + [loader: "neoforge"] }
+
+allAdapters.each { adapter ->
+    def tag = adapter.tag
+    def isFabric = adapter.loader == "fabric"
+    def variantJar = variantJarOf(adapter)
+    def outputFile = layout.buildDirectory.file("relocated/${tag}.jar").get().asFile
+    def gate = isFabric
+            ? "codes.castled.crowbar.bootstrap.AdapterMixinGate"
+            : "codes.castled.crowbar.bootstrap.NeoForgeAdapterMixinGate"
+
+    def relocate = tasks.register("relocate${tag.capitalize()}") {
+        group = "build"
+        description = "Relocates the ${tag} adapter's classes into codes/castled/crowbar/${tag}."
+        dependsOn { project(adapter.project).tasks.matching { it.name == "remapJar" || it.name == "jar" } }
+        inputs.file(variantJar)
+        inputs.file(commonJar)
+        inputs.file(bukkitJar)
+        outputs.file(outputFile)
+
+        doLast {
+            def entryNames = { File jar ->
+                def names = new HashSet<String>()
+                new ZipFile(jar).withCloseable { zip ->
+                    zip.entries().each { names.add(it.name) }
+                }
+                names
+            }
+            def sharedNames = entryNames(commonJar.get().asFile) + entryNames(bukkitJar.get().asFile)
+            def prefix = "codes/castled/crowbar/"
+            def targetPrefix = "codes/castled/crowbar/${tag}/"
+
+            def variantZip = new ZipFile(variantJar.get().asFile)
+            try {
+                def variantNames = new HashSet<String>()
+                variantZip.entries().each { entry ->
+                    if (!entry.isDirectory() && entry.name.endsWith(".class")
+                            && entry.name.startsWith(prefix) && !sharedNames.contains(entry.name)) {
+                        variantNames.add(entry.name.substring(0, entry.name.length() - ".class".length()))
+                    }
+                }
+                if (variantNames.isEmpty()) {
+                    throw new GradleException("${tag}: no variant classes found in ${variantJar.get().asFile.name}")
+                }
+
+                // Only this adapter's own classes move; common and bukkit classes keep their
+                // packages and are packaged once at the top level.
+                def remapper = new Remapper() {
+                    @Override
+                    String map(String internalName) {
+                        return variantNames.contains(internalName)
+                                ? targetPrefix + internalName.substring(prefix.length())
+                                : internalName
+                    }
+                }
+
+                outputFile.parentFile.mkdirs()
+                new ZipOutputStream(new FileOutputStream(outputFile)).withCloseable { out ->
+                    for (def entry : variantZip.entries()) {
+                        def name = entry.name
+                        if (entry.isDirectory()) {
+                            continue
+                        }
+                        byte[] bytes = variantZip.getInputStream(entry).readAllBytes()
+
+                        if (name == "crowbar.client.mixins.json") {
+                            def config = new JsonSlurper().parse(new ByteArrayInputStream(bytes)) as Map
+                            config.remove("refmap")
+                            config["package"] = mixinPackageOf(adapter)
+                            config["plugin"] = gate
+                            // A JAVA_25 config cannot even initialise on a Java 21 runtime, before
+                            // the gate gets to veto it; every adapter ships as Java 21 bytecode here.
+                            config["compatibilityLevel"] = "JAVA_21"
+                            def entryName = mixinConfigOf(adapter)
+                            out.putNextEntry(new ZipEntry(entryName))
+                            out.write((JsonOutput.prettyPrint(JsonOutput.toJson(config)) + "\n").getBytes("UTF-8"))
+                            out.closeEntry()
+                            continue
+                        }
+                        if (name.startsWith("assets/")) {
+                            out.putNextEntry(new ZipEntry(name))
+                            out.write(bytes)
+                            out.closeEntry()
+                            continue
+                        }
+                        if (name in ["fabric.mod.json", "META-INF/neoforge.mods.toml", "plugin.yml", "config.yml",
+                                     "META-INF/MANIFEST.MF"] || name.startsWith("META-INF/jars/")
+                                || (name.endsWith(".class") && sharedNames.contains(name))) {
+                            continue
+                        }
+                        if (name.endsWith(".class") && name.startsWith(prefix)) {
+                            def reader = new ClassReader(bytes)
+                            def writer = new ClassWriter(0)
+                            // Strip @Mod from relocated adapters: FML would instantiate every
+                            // @Mod class it scans, but only the bootstrap may be a mod entrypoint.
+                            def stripMod = new ClassVisitor(Opcodes.ASM9, new ClassRemapper(writer, remapper)) {
+                                @Override
+                                AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
+                                    return descriptor == "Lnet/neoforged/fml/common/Mod;" ? null : super.visitAnnotation(descriptor, visible)
+                                }
+                            }
+                            reader.accept(stripMod, 0)
+                            byte[] relocated = writer.toByteArray()
+                            out.putNextEntry(new ZipEntry(remapper.map(name.substring(0, name.length() - ".class".length())) + ".class"))
+                            out.write(relocated)
+                            out.closeEntry()
+                            continue
+                        }
+                        throw new GradleException("${tag}: unexpected entry ${name} in ${variantJar.get().asFile.name}")
+                    }
+                }
+                logger.lifecycle("Relocated ${tag}: ${variantNames.size()} classes to ${targetPrefix}")
+            } finally {
+                variantZip.close()
+            }
+        }
+    }
+    relocateTasks.add(relocate)
+    adapter.relocatedFile = outputFile
+    adapter.relocateTask = relocate
+}
+
+// ---- The universal jar ------------------------------------------------------------------------
+
+def universalJar = tasks.register("universalJar", Jar) {
+    group = "build"
+    description = "Assembles the one universal CrowBar.jar (Paper/Folia plugin, Fabric and NeoForge adapters)."
+    dependsOn(generateUniversalFabricMetadata, generateUniversalNeoForgeMetadata, commonJar, bukkitJar, bootstrapJar)
+    dependsOn(relocateTasks)
+
+    archiveFileName.set("CrowBar.jar")
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+
+    manifest {
+        attributes "paperweight-mappings-namespace": "mojang"
+        attributes "Implementation-Version": project.version.toString()
+    }
+
+    from(commonJar.map { zipTree(it.asFile) }) {
+        exclude("META-INF/MANIFEST.MF")
+    }
+    from(bukkitJar.map { zipTree(it.asFile) }) {
+        exclude("META-INF/MANIFEST.MF")
+    }
+    from(bootstrapJar.map { zipTree(it.asFile) }) {
+        exclude("META-INF/MANIFEST.MF")
+    }
+    allAdapters.each { adapter ->
+        from(zipTree(adapter.relocatedFile)) {
+            exclude("META-INF/MANIFEST.MF")
+        }
+    }
+    from(fabricMetaDir)
+    from(neoforgeMetaDir)
+}
+
+// ---- Verification -----------------------------------------------------------------------------
+
+def checkUniversalJar = tasks.register("checkUniversalJar") {
+    group = "verification"
+    description = "Verifies the universal jar's metadata, adapter isolation, contents and shared assets."
+    dependsOn(universalJar)
+
+    doLast {
+        def universalFile = universalJar.get().archiveFile.get().asFile
+        def bytesOf = { ZipFile zip, String name ->
+            def entry = zip.getEntry(name)
+            if (entry == null) {
+                throw new GradleException("Universal jar is missing ${name}")
+            }
+            zip.getInputStream(entry).readAllBytes()
+        }
+        def classMajor = { ZipFile zip, String name ->
+            def input = new DataInputStream(new ByteArrayInputStream(bytesOf(zip, name)))
+            if ((input.readInt() & 0xFFFFFFFFL) != 0xCAFEBABEL) {
+                throw new GradleException("${name} is not a JVM class file.")
+            }
+            input.readUnsignedShort()
+            input.readUnsignedShort()
+        }
+
+        new ZipFile(universalFile).withCloseable { universal ->
+            def names = universal.entries().collect { it.name }
+            def duplicates = names.countBy { it }.findAll { it.value > 1 }.keySet()
+            if (!duplicates.isEmpty()) {
+                throw new GradleException("Duplicate universal-jar entries: ${duplicates}")
+            }
+            if (names.any { it.startsWith("META-INF/jars/") }) {
+                throw new GradleException("Universal jar contains a nested jar payload.")
+            }
+
+            names.findAll { it.endsWith(".class") }.each { name ->
+                if (!name.startsWith("codes/castled/crowbar/") || classMajor(universal, name) > 65) {
+                    throw new GradleException("Unexpected class or bytecode newer than Java 21: ${name}")
+                }
+            }
+            def required = [
+                    "plugin.yml", "config.yml", "fabric.mod.json", "META-INF/neoforge.mods.toml",
+                    "META-INF/crowbar/fabric-adapters.properties", "META-INF/crowbar/neoforge-adapters.properties",
+                    "codes/castled/crowbar/bootstrap/UniversalFabricBootstrap.class",
+                    "codes/castled/crowbar/bootstrap/AdapterMixinGate.class",
+                    "codes/castled/crowbar/bootstrap/UniversalNeoForgeBootstrap.class",
+                    "codes/castled/crowbar/bootstrap/NeoForgeAdapterMixinGate.class",
+                    "codes/castled/crowbar/bootstrap/UniversalModMenuIntegration.class",
+                    "codes/castled/crowbar/CrowBarConfig.class",
+                    "codes/castled/crowbar/bukkit/CrowBarPlugin.class",
+            ]
+            def gateOf = { boolean fabric -> fabric
+                    ? "codes.castled.crowbar.bootstrap.AdapterMixinGate"
+                    : "codes.castled.crowbar.bootstrap.NeoForgeAdapterMixinGate" }
+            allAdapters.each { adapter ->
+                def entrypoint = adapter.loader == "fabric" ? fabricEntrypoint(adapter) : neoforgeEntrypoint(adapter)
+                required.add(entrypoint.replace('.', '/') + ".class")
+                required.add(mixinConfigOf(adapter))
+                def config = new JsonSlurper().parse(new ByteArrayInputStream(bytesOf(universal, mixinConfigOf(adapter)))) as Map
+                if (config["package"] != mixinPackageOf(adapter)) {
+                    throw new GradleException("${mixinConfigOf(adapter)} targets package ${config["package"]}.")
+                }
+                if (config["plugin"] != gateOf(adapter.loader == "fabric")) {
+                    throw new GradleException("${mixinConfigOf(adapter)} is not gated by ${gateOf(adapter.loader == "fabric")}.")
+                }
+                // An adapter must only name Minecraft classes in its own runtime namespace:
+                // intermediary (net/minecraft/class_N) for Fabric before 26.1, Mojang names otherwise.
+                def rootPath = "codes/castled/crowbar/${adapter.tag}/"
+                def intermediary = adapter.tag.startsWith("fabric21")
+                def foreign = intermediary
+                        ? ~"net/minecraft/(?!class_)[a-z]"
+                        : ~"net/minecraft/class_"
+                for (name in names) {
+                    if (!name.endsWith(".class") || !name.startsWith(rootPath)) {
+                        continue
+                    }
+                    def pool = new String(bytesOf(universal, name), "ISO-8859-1")
+                    def matcher = foreign.matcher(pool)
+                    if (matcher.find()) {
+                        def hit = matcher.group()
+                        throw new GradleException("${name} (${adapter.tag}) references ${hit} from the wrong namespace.")
+                    }
+                }
+            }
+            def missing = required.findAll { !(it in names) }
+            if (!missing.isEmpty()) {
+                throw new GradleException("Universal jar is missing required entries: ${missing}")
+            }
+
+            def metadata = new JsonSlurper().parse(new ByteArrayInputStream(bytesOf(universal, "fabric.mod.json"))) as Map
+            if (metadata["version"] != project.version.toString()) {
+                throw new GradleException("Universal Fabric metadata version does not match the build.")
+            }
+            def entrypoints = metadata["entrypoints"] as Map
+            if (entrypoints["client"] != ["codes.castled.crowbar.bootstrap.UniversalFabricBootstrap"]) {
+                throw new GradleException("Universal Fabric metadata does not start the bootstrap: ${entrypoints["client"]}")
+            }
+            if (entrypoints["modmenu"] != ["codes.castled.crowbar.bootstrap.UniversalModMenuIntegration"]) {
+                throw new GradleException("Universal Fabric metadata has the wrong Mod Menu entrypoint.")
+            }
+            def mixinConfigs = (metadata["mixins"] as List).collect { it instanceof Map ? it["config"] : it }
+            if (mixinConfigs != fabricAdapters.reverse().collect { mixinConfigOf(it) }) {
+                throw new GradleException("Universal Fabric metadata lists mixins ${mixinConfigs}.")
+            }
+            if ((metadata["depends"] as Map)["minecraft"] != fabricAdapters.reverse().collect { it.predicate }) {
+                throw new GradleException("Universal Fabric metadata supports Minecraft ${(metadata["depends"] as Map)["minecraft"]}.")
+            }
+
+            def toml = new String(bytesOf(universal, "META-INF/neoforge.mods.toml"), "UTF-8")
+            if (!toml.contains("version=\"${project.version}\"")) {
+                throw new GradleException("Universal NeoForge metadata version does not match the build.")
+            }
+            for (adapter in neoforgeAdapters) {
+                if (!toml.contains("config=\"${mixinConfigOf(adapter)}\"")) {
+                    throw new GradleException("Universal NeoForge metadata does not declare mixin config ${mixinConfigOf(adapter)}.")
+                }
+            }
+
+            def pluginYml = new String(bytesOf(universal, "plugin.yml"), "UTF-8")
+            if (!pluginYml.contains("version: \"${project.version}\"")) {
+                throw new GradleException("Universal plugin.yml version does not match the build.")
+            }
+
+            def fabricIndex = new Properties()
+            fabricIndex.load(new ByteArrayInputStream(bytesOf(universal, "META-INF/crowbar/fabric-adapters.properties")))
+            if (fabricIndex.getProperty("adapters") != fabricAdapters.reverse().collect { it.tag }.join(",")) {
+                throw new GradleException("Fabric adapter index lists ${fabricIndex.getProperty("adapters")}.")
+            }
+            def neoforgeIndex = new Properties()
+            neoforgeIndex.load(new ByteArrayInputStream(bytesOf(universal, "META-INF/crowbar/neoforge-adapters.properties")))
+            if (neoforgeIndex.getProperty("adapters") != neoforgeAdapters.reverse().collect { it.tag }.join(",")) {
+                throw new GradleException("NeoForge adapter index lists ${neoforgeIndex.getProperty("adapters")}.")
+            }
+        }
+
+        // Every adapter ships the same assets; the universal jar can only carry one copy of each.
+        def hashes = { File jar ->
+            def map = [:]
+            new ZipFile(jar).withCloseable { zip ->
+                zip.entries().each { entry ->
+                    if (!entry.isDirectory() && entry.name.startsWith("assets/")) {
+                        def digest = MessageDigest.getInstance("MD5").digest(zip.getInputStream(entry).readAllBytes())
+                        map[entry.name] = digest.collect { String.format("%02x", it) }.join()
+                    }
+                }
+            }
+            map
+        }
+        def reference = null
+        def referenceTag = null
+        allAdapters.each { adapter ->
+            def jarFile = variantJarOf(adapter).get().asFile
+            def map = hashes(jarFile)
+            if (reference == null) {
+                reference = map
+                referenceTag = adapter.tag
+            } else if (map != reference) {
+                def differing = (reference.keySet() + map.keySet()).findAll { reference[it] != map[it] }
+                throw new GradleException("Assets differ between ${referenceTag} and ${adapter.tag}: ${differing}")
+            }
+        }
+
+        logger.lifecycle("Universal jar ${universalFile.name} is ${universalFile.length() / 1024} KiB.")
+    }
+}
+
+// The default jar task would produce an empty second artifact next to CrowBar.jar.
+tasks.named("jar") {
+    enabled = false
+}
+tasks.named("assemble") {
+    dependsOn(universalJar)
+}
+tasks.named("check") {
+    dependsOn(checkUniversalJar)
+}
+
+// Exercise the packaged indexes with the same selectors used at startup.
+repositories {
+    maven { url = "https://maven.fabricmc.net/" }
+    mavenCentral()
+}
+
+dependencies {
+    testImplementation project(":bootstrap")
+    testImplementation "net.fabricmc:fabric-loader:0.20.1"
+    testImplementation platform("org.junit:junit-bom:5.12.2")
+    testImplementation "org.junit.jupiter:junit-jupiter"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+    testRuntimeOnly files(universalJar)
+}
+
+tasks.named("test") {
+    useJUnitPlatform()
+}

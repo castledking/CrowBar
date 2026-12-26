@@ -1,5 +1,5 @@
 // Root build file - all configuration lives in subproject build files.
-// Use `gradlew build` to build all six loader jars (fabric + neoforge for each supported version line).
+// ./gradlew build tests every module and assembles universal/build/libs/CrowBar.jar.
 
 subprojects {
     tasks.matching { it.name == "build" || it.name == "clean" }.configureEach {
